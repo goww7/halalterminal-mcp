@@ -80,7 +80,7 @@ Full input/output reference in [TOOLS.md](TOOLS.md). End-to-end prompt walkthrou
 - **Holdings-level ETF screening.** Every constituent is screened, weighted, and aggregated into an overall verdict plus a per-dollar purification rate. Covers SPY, QQQ, VTI, ISDU, SPUS, HLAL, and 8,000+ ETFs.
 - **Zakat & purification, computed.** 2.5% zakat against a live nisab threshold; per-dividend impure-income calculation based on the issuer's non-compliant revenue ratio.
 - **Bulk index screens.** Trigger-and-poll runs on the S&P 500, NASDAQ-100, FTSE 100, and others; filter by methodology, sector, or compliant-only.
-- **Free tier, no credit card.** Email signup → key in your inbox in seconds → ~5–10 full screens per month at no cost.
+- **Free tier, no credit card.** Email signup → key in your inbox in seconds → 500 tokens/month (~100 full stock screens) at no cost.
 
 ## Endpoint & transport
 
@@ -93,16 +93,53 @@ Transports supported: **SSE** (recommended), **stdio** (via this `@halalterminal
 
 ## Plans & quotas
 
-The Halal Terminal API is **token-metered**, not request-metered.
+The Halal Terminal API is **token-metered**, not request-metered. Every MCP tool call through `https://mcp.halalterminal.com/sse` (or the `@halalterminal/mcp` stdio bridge) inherits the monthly token quota of your `HALALTERMINAL_API_KEY`.
 
-| Plan | Monthly tokens | Price | Notes |
+| Plan | Monthly tokens | Price | Overage / behavior |
 |---|---|---|---|
-| **Free** | 50 | $0 | ~5–10 full screenings · email signup, no credit card |
-| **Starter** | 2,500 | $19 | Individual investors |
-| **Pro** | 15,000 | $49 | Webhooks, bulk priority |
-| **Enterprise** | Unlimited | $199+ | Custom methodologies, SLA |
+| **Free** | 500 | $0 | Hard block at 500 tokens (~100 full screenings) · no credit card |
+| **Starter** | 2,500 | $19/mo | $0.01/token overage · individual investors |
+| **Pro** | 15,000 | $49/mo | $0.008/token overage · bulk priority |
+| **Enterprise** | 50,000 (customizable) | $199/mo | $0.005/token overage (no hard cap) · custom methodologies, SLA |
 
 Sign up: [api.halalterminal.com](https://api.halalterminal.com) · Pricing: [halalterminal.com/pricing](https://halalterminal.com/pricing)
+
+### How monthly quotas work
+
+Token deductions depend on the underlying API operation (inspect the live table at `GET https://api.halalterminal.com/api/keys/token-costs`, no key required):
+
+- **0 tokens:** `/sse` transport, `/api/health`, `/api/keys/*`, `/api/education/*`, `/api/auth/*`, `/api/billing/*`, and `GET /api/watchlists`
+- **1 token:** cached screening verdicts (`get_screening_result` / `GET /api/result/{symbol}`), database search, news
+- **2 tokens:** quotes (`get_quote`), dividends, SEC filings, ETF metadata/holdings
+- **5 tokens:** live stock screening (`screen_stock` / `/api/screen/{symbol}`), zakat calculation
+- **10–30 tokens:** stock comparison (`10`), ETF screening & purification (`10`–`30`), reports (`10`), `scan_portfolio` (`15`), ETF comparison (`15`)
+- **50 tokens:** bulk index screening (`bulk_screen` trigger / `POST /api/screen-bulk`)
+
+On the **Free** plan (500 tokens/month), requests hard-block once the allowance is exhausted until the billing period resets. **Starter**, **Pro**, and **Enterprise** plans continue at their per-token overage rate unless an overage spend cap is hit.
+
+### What HTTP `429` (and `503`) errors mean
+
+| Status | Code | Meaning & what to do |
+|---|---|---|
+| `429` | `QUOTA_EXCEEDED` | Monthly token allowance exhausted (e.g., 500 tokens on Free). The `detail` field includes `plan`, `tokens_limit`, and `tokens_used`. Retrying will not succeed until reset or upgrade at [halalterminal.com/pricing](https://halalterminal.com/pricing). |
+| `429` | `OVERAGE_CAP_REACHED` | Paid-plan pay-as-you-go spend cap reached for the current billing period (resets at `billing_period_end`). |
+| `429` | *(rate limit)* | Short-window burst limit hit — pause with exponential backoff before retrying. |
+| `503` | `SERVER_BUSY` | Concurrency cap hit on compute endpoints (`screen_stock`, `screen_etf`, `scan_portfolio`, news). Honoring `Retry-After` (seconds) is safe; **0 tokens are charged**. Cached `get_screening_result` calls (1 token) are not concurrency-capped. |
+
+> **Stdio bridge note (`bin/cli.mjs`):** `@halalterminal/mcp` forwards `HALALTERMINAL_API_KEY` as `X-API-Key` over SSE (`HALALTERMINAL_SSE_URL`, default `https://mcp.halalterminal.com/sse`). It reports `401`/`403` auth errors explicitly and logs other SSE transport failures (`halalterminal-mcp SSE error: ...`) to `stderr` before exiting with code `1` without automatic retries.
+
+### Checking remaining tokens
+
+- **Web dashboard:** [api.halalterminal.com/dashboard](https://api.halalterminal.com/dashboard)
+- **Usage endpoint (0 tokens, header-authenticated):**
+
+  ```bash
+  curl -s -H "X-API-Key: $HALALTERMINAL_API_KEY" \
+    https://api.halalterminal.com/api/auth/me
+  ```
+
+  Returns `plan`, `tokens_used`, `tokens_limit` (`-1` when unlimited), `requests_used`, `requests_limit`, `billing_period_start`, and `billing_period_end`. Use `GET /api/auth/me/usage/daily` and `GET /api/auth/me/usage/recent` for daily and per-request breakdowns (these replace the deprecated `/api/keys/{api_key}/usage*` path endpoints so your key stays out of proxy URL logs).
+- **REST response headers:** Every authenticated `/api/*` response includes `X-RateLimit-Limit` (monthly allowance or `unlimited`), `X-RateLimit-Remaining` (legacy alias `X-Tokens-Remaining`), `X-RateLimit-Reset` (Unix reset timestamp), `X-Tokens-Charged`, and `X-Tokens-Overage` (`true` when in overage).
 
 ## What this MCP server is NOT
 
