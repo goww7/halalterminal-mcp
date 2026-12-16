@@ -17,17 +17,126 @@ The agent calls `screen_stock(symbol="AAPL")` and replies with:
 
 ---
 
-## 2. Audit an existing portfolio
+## 2. Audit an existing portfolio (`scan_portfolio`)
 
-> **You:** Audit my portfolio for Shariah compliance:
-> AAPL 30%, MSFT 20%, JNJ 15%, V 15%, NESN 10%, BRK-B 10%
+> **You:** Screen these 5 stocks for Shariah compliance and tell me which ones pass and what dividend purification rate applies: `AAPL`, `MSFT`, `JNJ`, `NVDA`, `JPM`.
 
-The agent calls `scan_portfolio(symbols=[...])` and produces:
+The agent calls `scan_portfolio` with up to 100 ticker symbols (`force_refresh` is optional and defaults to `false`):
 
-- Per-stock verdict
-- Aggregate compliant / non-compliant counts
-- Average purification rate across the portfolio
-- Suggestions for non-compliant positions
+```json
+{
+  "tool": "scan_portfolio",
+  "arguments": {
+    "symbols": ["AAPL", "MSFT", "JNJ", "NVDA", "JPM"],
+    "force_refresh": false
+  }
+}
+```
+
+The server returns a JSON string matching `PortfolioScanResponse` (`results` keyed by uppercase symbol, plus an aggregate `summary`; numbers below are illustrative to show the response shape):
+
+```json
+{
+  "results": {
+    "AAPL": {
+      "symbol": "AAPL",
+      "name": "Apple Inc.",
+      "is_compliant": true,
+      "shariah_compliance_status": "compliant",
+      "business_screen_pass": true,
+      "financial_screen_pass": true,
+      "purification_rate": 0.012,
+      "methodology_summary": {
+        "aaoifi": true,
+        "djim": true,
+        "ftse": true,
+        "msci": true,
+        "sp": true
+      }
+    },
+    "MSFT": {
+      "symbol": "MSFT",
+      "name": "Microsoft Corp.",
+      "is_compliant": true,
+      "shariah_compliance_status": "compliant",
+      "business_screen_pass": true,
+      "financial_screen_pass": true,
+      "purification_rate": 0.018,
+      "methodology_summary": {
+        "aaoifi": true,
+        "djim": true,
+        "ftse": true,
+        "msci": true,
+        "sp": true
+      }
+    },
+    "JNJ": {
+      "symbol": "JNJ",
+      "name": "Johnson & Johnson",
+      "is_compliant": true,
+      "shariah_compliance_status": "compliant",
+      "business_screen_pass": true,
+      "financial_screen_pass": true,
+      "purification_rate": 0.009,
+      "methodology_summary": {
+        "aaoifi": true,
+        "djim": true,
+        "ftse": true,
+        "msci": true,
+        "sp": true
+      }
+    },
+    "NVDA": {
+      "symbol": "NVDA",
+      "name": "NVIDIA Corp.",
+      "is_compliant": true,
+      "shariah_compliance_status": "compliant",
+      "business_screen_pass": true,
+      "financial_screen_pass": true,
+      "purification_rate": 0.007,
+      "methodology_summary": {
+        "aaoifi": true,
+        "djim": true,
+        "ftse": true,
+        "msci": true,
+        "sp": true
+      }
+    },
+    "JPM": {
+      "symbol": "JPM",
+      "name": "JPMorgan Chase & Co.",
+      "is_compliant": false,
+      "shariah_compliance_status": "non_compliant",
+      "business_screen_pass": false,
+      "business_screen_reason": "Conventional banking and interest-based lending",
+      "financial_screen_pass": false,
+      "purification_rate": null,
+      "methodology_summary": {
+        "aaoifi": false,
+        "djim": false,
+        "ftse": false,
+        "msci": false,
+        "sp": false
+      }
+    }
+  },
+  "summary": {
+    "total": 5,
+    "compliant": 4,
+    "non_compliant": 1,
+    "pending": 0,
+    "avg_purification_rate": 0.0115,
+    "engine_version": "v2.4.0"
+  }
+}
+```
+
+From that payload, the agent summarizes:
+
+- **Aggregate counts (`summary`):** `4` of `5` tickers are `compliant`, `1` is `non_compliant` (`JPM`, fails the core business-activity screen due to conventional interest-based banking), and `0` are `pending` (insufficient data).
+- **Per-stock verdicts (`results.<SYMBOL>`):** Includes `is_compliant`, `shariah_compliance_status` (`"compliant"` | `"non_compliant"` | `"insufficient_data"`), `business_screen_pass`, `financial_screen_pass`, and per-standard pass/fail booleans in `methodology_summary`.
+- **Purification math (`purification_rate` & `avg_purification_rate`):** Rates are decimals (e.g. `0.012` = 1.2%, mean across the 4 screened compliant tickers = `(0.012 + 0.018 + 0.009 + 0.007) / 4 = 0.0115` = 1.15%). To compute exact dollar amounts per holding, multiply each stock's dividends received by its `purification_rate` (or follow up with `calculate_zakat(calculation_type="purification", ...)` / `get_dividends(symbol=..., include_purification=True)`).
+- **Follow-up:** Replace or divest non-compliant positions per your scholar's guidance; optionally pair with portfolio weights if you ask the agent for weighted exposure.
 
 ---
 
